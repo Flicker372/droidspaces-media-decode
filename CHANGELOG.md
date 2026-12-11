@@ -1,5 +1,11 @@
 # 更新日志
 
+## v0.5.3
+
+- 修复 SM8250 / Linux 4.19 `msm_vidc` 512 字节对齐 `CAPTURE` 几何被误判为残留并覆盖的问题：保留 `S_FMT(CAPTURE)` 返回的合法 512 对齐 `stride` 与对齐后的 `slice_height`，仅在确实超出 512 对齐或与 `sizeimage` 冲突时才判定为残留并纠正。
+- 修复 Chrome 预导出 `vaExportSurfaceHandle` surface 在解码帧 `stride`/`slice_height` 大于或不同于已导出表面时的问题：强制按行重排并保留已导出的 `stride`/`slice_height`/`uv_offset`，避免画面横向斜切与绿屏。
+- 补充 512 对齐 NV12 及残留纠正单元测试，沿用 Debian 12 构建环境和 `HEVC10=1 AV1=0` 发布配置。
+
 ## v0.5.2
 
 - 修复 Chrome 硬解 HEVC 时后台收帧阻塞新输入的问题。后台只尝试获取已就绪的帧，显式同步保留原有等待行为。

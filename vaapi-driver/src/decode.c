@@ -4957,11 +4957,15 @@ static void surface_store_frame_data_locked(struct dmd_surface *s,
              *
              * 根子在客户端：surface 池按建池时的尺寸分配，AV1 换到更大分辨率
              * 时 ffmpeg 不重建池（实测仍按 1280x720 调 vaGetImage）。 */
-            dmd_log("surface %u: 帧 %ux%u 大于池 %ux%u，按 surface 裁剪存入"
-                    "（客户端换分辨率后未重建 surface 池）\n",
-                    (unsigned)s->id, src_stride, src_slice,
-                    s->stride, s->slice_height);
+            const unsigned int bpp = (s->format == VA_RT_FORMAT_YUV420_10) ? 2u : 1u;
+            if ((unsigned)f->width > s->stride / bpp || (unsigned)f->height > s->slice_height) {
+                dmd_log("surface %u: 帧 %ux%u 大于池 %ux%u，按 surface 裁剪存入"
+                        "（客户端换分辨率后未重建 surface 池）\n",
+                        (unsigned)s->id, src_stride, src_slice,
+                        s->stride, s->slice_height);
+            }
             store_clipped_locked(s, f, src_stride, src_slice);
+            surf_dump_store(s, (unsigned)f->unit_seq);
             s->decode_status = VA_STATUS_SUCCESS;
             return;
         }
@@ -4972,6 +4976,13 @@ static void surface_store_frame_data_locked(struct dmd_surface *s,
         }
         s->data = mem;
         s->data_size = need;
+    } else if (s->exported && (src_stride != s->stride || src_slice != s->slice_height)) {
+        /* Surface already exported via vaExportSurfaceHandle; preserve its stride
+         * and uv_offset by repacking line-by-line instead of mutating layout. */
+        store_clipped_locked(s, f, src_stride, src_slice);
+        surf_dump_store(s, (unsigned)f->unit_seq);
+        s->decode_status = VA_STATUS_SUCCESS;
+        return;
     }
 
     s->stride = src_stride;

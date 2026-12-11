@@ -885,12 +885,18 @@ static int setup_capture(struct dmd_v4l2_dec *d)
      * 判据：msm_vidc 的 CAPTURE stride 按 128 对齐（Venus 的
      * VENUS_Y_STRIDE 宏），所以合法 stride 一定落在
      * [align(w,128), align(w,128)+128) 内。超出就是残留值，按对齐规则重算。 */
+    int stride_corrected = 0;
     if (bpp2 == 1) {
-        int want_stride = (d->w + 127) & ~127;
-        if (d->stride > want_stride) {
+        int align128 = (d->w + 127) & ~127;
+        int align512 = (d->w + 511) & ~511;
+        int aligned_h = (d->h + 31) & ~31;
+        int exceeds_cap = (d->cap_size > 0 && d->h > 0 &&
+                           (size_t)d->stride * (size_t)aligned_h * 3u / 2u > d->cap_size);
+        if (d->stride > align512 || (d->stride > align128 && exceeds_cap)) {
             V4L2_LOG("CAPTURE stride 残留 %d（宽 %d 应为 %d），已纠正",
-                     d->stride, d->w, want_stride);
-            d->stride = want_stride;
+                     d->stride, d->w, align128);
+            d->stride = align128;
+            stride_corrected = 1;
         }
     }
     /* NV12 单平面布局：Y 平面高度即 slice_height，UV 紧随其后。
@@ -914,18 +920,28 @@ static int setup_capture(struct dmd_v4l2_dec *d)
      * 表现为 **Y 平面全对、UV 平面从 Y 末尾起全错**（逐帧实测：
      * Y 采样差异 0，UV 采样差异 281-301）。
      *
-     * 所以要按 msm_vidc 的 32 行对齐规则自己补齐，再用 sizeimage 校验。 */
+     * 另外，部分内核/SoC（如 SM8250 / kernel 4.19 msm_vidc）的线性 NV12
+     * 按 512 对齐 stride 与 scanlines（例如 640x368 → stride=1024 slice_h=512，
+     * sizeimage=786432）。此时 sizeimage 精确等于 stride * fit_aligned * 3 / 2
+     * （最多含 4KB 页对齐余量），应采信该对齐后的 scanlines。 */
     d->slice_height = (int)f.fmt.pix_mp.height;
     if (d->slice_height < d->h) d->slice_height = d->h;
-    /* msm_vidc 的 CAPTURE 高度按 32 对齐（1080→1088，720→736，2160→2176）。 */
+    /* msm_vidc 的 CAPTURE 高度至少按 32 对齐（1080→1088，720→736，2160→2176）。 */
     int aligned = (d->slice_height + 31) & ~31;
     if (d->stride > 0 && d->cap_size > 0) {
         /* sizeimage 能容纳的最大 slice_height（含对齐余量，故向下取）。 */
         int fit = (int)((size_t)d->cap_size * 2u / (size_t)(d->stride * 3));
-        if (aligned <= fit)
+        int fit_aligned = fit & ~31;
+        size_t fit_bytes = (fit_aligned > 0)
+            ? (size_t)d->stride * (size_t)fit_aligned * 3u / 2u : 0u;
+        if (!stride_corrected && fit_aligned >= aligned &&
+            d->cap_size >= fit_bytes && d->cap_size - fit_bytes <= 4096u) {
+            d->slice_height = fit_aligned;
+        } else if (aligned <= fit) {
             d->slice_height = aligned;
-        else if (d->slice_height > fit)
+        } else if (d->slice_height > fit) {
             d->slice_height = fit & ~1;
+        }
     } else {
         d->slice_height = aligned;
     }

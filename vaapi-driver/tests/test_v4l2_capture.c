@@ -273,6 +273,29 @@ static void test_linear_layouts(void)
     assert(setup_capture(&d) == 0 && d.stride == 640 && d.slice_height == 384);
     assert(requested_formats[0] == V4L2_PIX_FMT_NV12);
     finish(&d);
+
+    /* SM8250 / 4.19 msm_vidc aligns NV12 linear stride and scanlines to 512. */
+    const unsigned nv12_512[][4] = {
+        {640, 368, 1024, 512},
+        {1024, 576, 1024, 1024},
+        {1280, 720, 1536, 1024},
+        {1920, 1088, 2048, 1536}
+    };
+    for (unsigned i = 0; i < sizeof(nv12_512) / sizeof(nv12_512[0]); ++i) {
+        initialize(&d, nv12_512[i][0], nv12_512[i][1], nv12_512[i][2],
+                   nv12_512[i][3], V4L2_PIX_FMT_NV12, 0);
+        capacity = nv12_512[i][2] * nv12_512[i][3] * 3u / 2u;
+        assert(setup_capture(&d) == 0);
+        assert(d.stride == (int)nv12_512[i][2] &&
+               d.slice_height == (int)nv12_512[i][3]);
+        finish(&d);
+    }
+
+    /* Stale 1080p stride (1920) on a 720p stream still gets corrected to 1280. */
+    initialize(&d, 1280, 720, 1920, 736, V4L2_PIX_FMT_NV12, 0);
+    capacity = 1280u * 736u * 3u / 2u + 4096u;
+    assert(setup_capture(&d) == 0 && d.stride == 1280 && d.slice_height == 736);
+    finish(&d);
 }
 
 static void test_diagnostic_overrides(void)
